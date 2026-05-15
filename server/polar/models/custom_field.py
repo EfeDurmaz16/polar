@@ -5,7 +5,7 @@ from uuid import UUID
 
 from annotated_types import Ge, Le, Len, MinLen
 from pydantic import AfterValidator, Field, ValidationInfo
-from sqlalchemy import ForeignKey, String, UniqueConstraint, Uuid
+from sqlalchemy import ForeignKey, Index, String, Uuid, text
 from sqlalchemy.dialects.postgresql import CITEXT, JSONB
 from sqlalchemy.orm import Mapped, declared_attr, mapped_column, relationship
 
@@ -92,7 +92,15 @@ class CustomFieldSelectProperties(CustomFieldProperties):
 
 class CustomField(MetadataMixin, RecordModel):
     __tablename__ = "custom_fields"
-    __table_args__ = (UniqueConstraint("slug", "organization_id"),)
+    __table_args__ = (
+        Index(
+            "custom_fields_slug_organization_id_active_key",
+            "slug",
+            "organization_id",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+    )
 
     type: Mapped[CustomFieldType] = mapped_column(String, nullable=False, index=True)
     slug: Mapped[str] = mapped_column(

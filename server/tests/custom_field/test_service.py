@@ -68,3 +68,30 @@ class TestUpdate:
             "foo": "bar",
             "updatedslug": "text1",
         }
+
+    @pytest.mark.auth
+    async def test_slug_update_ignores_deleted_fields(
+        self,
+        session: AsyncSession,
+        auth_subject: AuthSubject[User],
+        user_organization: UserOrganization,
+        save_fixture: SaveFixture,
+        organization: Organization,
+        text_field: CustomFieldText,
+    ) -> None:
+        deleted_field = await create_custom_field(
+            save_fixture,
+            type=CustomFieldType.text,
+            slug="deletedslug",
+            organization=organization,
+        )
+        await custom_field_service.delete(session, deleted_field, auth_subject)
+
+        updated_field = await custom_field_service.update(
+            session,
+            text_field,
+            CustomFieldUpdateText(type=text_field.type, slug=deleted_field.slug),
+            auth_subject,
+        )
+
+        assert updated_field.slug == deleted_field.slug

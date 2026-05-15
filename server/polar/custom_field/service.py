@@ -253,11 +253,15 @@ class CustomFieldService(ResourceServiceReader[CustomField]):
         return result.scalar_one_or_none()
 
     async def _get_by_organization_id_and_slug(
-        self, session: AsyncSession, organization_id: uuid.UUID, slug: str
+        self,
+        session: AsyncSession,
+        organization_id: uuid.UUID,
+        slug: str,
     ) -> CustomField | None:
         statement = select(CustomField).where(
             CustomField.organization_id == organization_id,
             CustomField.slug == slug,
+            CustomField.is_deleted.is_(False),
         )
         result = await session.execute(statement)
         return result.scalar_one_or_none()
