@@ -122,8 +122,9 @@ class CustomerMeterService:
         activate_meter: bool = False,
     ) -> tuple[CustomerMeter | None, bool]:
         repository = CustomerMeterRepository.from_session(session)
-        # Use FOR UPDATE NOWAIT to serialize access and ensure visibility of
-        # concurrent changes. If lock can't be acquired, the task will be retried.
+        # Use FOR UPDATE with a bounded lock_timeout to serialize access and
+        # ensure visibility of concurrent changes. Short-lived contention is
+        # absorbed by waiting; if the timeout is exceeded, the task is retried.
         try:
             customer_meter = await repository.get_by_customer_and_meter_for_update(
                 customer.id, meter.id

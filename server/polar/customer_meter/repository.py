@@ -1,10 +1,11 @@
 from collections.abc import Sequence
 from uuid import UUID
 
-from sqlalchemy import Select
+from sqlalchemy import Select, text
 from sqlalchemy.orm import contains_eager
 
 from polar.authz.types import AccessibleOrganizationID
+from polar.config import settings
 from polar.kit.repository import (
     RepositoryBase,
     RepositorySoftDeletionIDMixin,
@@ -61,19 +62,27 @@ class CustomerMeterRepository(
         customer_id: UUID,
         meter_id: UUID,
         *,
-        nowait: bool = True,
         options: Options = (),
     ) -> CustomerMeter | None:
         """
-        Get CustomerMeter with FOR UPDATE lock.
+        Get CustomerMeter with FOR UPDATE lock, waiting up to
+        CUSTOMER_METER_LOCK_TIMEOUT for a concurrent holder to release it.
 
         This serializes concurrent meter updates and ensures that when the lock
         is acquired, the transaction sees all previously committed changes.
 
-        Args:
-            nowait: If True (default), raise error instead of waiting for lock.
-                    Worker tasks should use True and retry on lock failure.
+        The bounded wait absorbs short-lived contention between concurrent
+        updates (benefit grants, revocations, cycles) inside the transaction.
+        If the timeout is exceeded, PostgreSQL raises lock_not_available
+        (SQLSTATE 55P03) and the task is retried by the worker, matching the
+        previous NOWAIT behavior.
         """
+        lock_timeout_ms = int(
+            settings.CUSTOMER_METER_LOCK_TIMEOUT.total_seconds() * 1000
+        )
+        await self.session.execute(
+            text(f"SET LOCAL lock_timeout = '{lock_timeout_ms}ms'")
+        )
         statement = (
             self.get_base_statement()
             .where(
@@ -81,9 +90,13 @@ class CustomerMeterRepository(
                 CustomerMeter.meter_id == meter_id,
             )
             .options(*options)
-            .with_for_update(nowait=nowait, of=CustomerMeter)
+            .with_for_update(of=CustomerMeter)
         )
-        return await self.get_one_or_none(statement)
+        customer_meter = await self.get_one_or_none(statement)
+        # Scope the bounded wait to this lock only, not later statements
+        # in the same transaction.
+        await self.session.execute(text("SET LOCAL lock_timeout = DEFAULT"))
+        return customer_meter
 
     def get_statement_by_org_ids(
         self, org_ids: set[AccessibleOrganizationID]
