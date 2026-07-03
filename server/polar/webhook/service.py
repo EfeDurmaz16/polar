@@ -398,6 +398,14 @@ class WebhookService:
         if len(recent_events) >= settings.WEBHOOK_FAILURE_THRESHOLD and all(
             event.succeeded is False for event in recent_events
         ):
+            # Concurrent failed deliveries can all cross the threshold at
+            # once. Lock the endpoint row and re-check so that only the task
+            # performing the enabled -> disabled transition skips pending
+            # events and notifies the organization members.
+            await session.refresh(endpoint, with_for_update=True)
+            if not endpoint.enabled:
+                return
+
             log.warning(
                 "Disabling webhook endpoint due to consecutive failures",
                 webhook_endpoint_id=endpoint.id,
