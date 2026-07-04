@@ -136,6 +136,13 @@ from .sorting import OrderSortProperty
 
 log: Logger = structlog.get_logger()
 
+RENEWAL_BILLING_REASONS = frozenset(
+    {
+        OrderBillingReasonInternal.subscription_cycle,
+        OrderBillingReasonInternal.subscription_cycle_after_trial,
+    }
+)
+
 
 class OrderError(PolarError): ...
 
@@ -2691,7 +2698,12 @@ class OrderService:
 
     async def _on_order_created(self, session: AsyncSession, order: Order) -> None:
         enqueue_job("order.created", order.id)
-        enqueue_job("order.confirmation_email", order.id)
+        # Renewal orders are created before the charge is attempted, so their
+        # confirmation email is deferred to _on_order_paid: announcing a
+        # successful renewal before payment succeeds sends contradictory
+        # emails when the charge fails.
+        if order.billing_reason not in RENEWAL_BILLING_REASONS:
+            enqueue_job("order.confirmation_email", order.id)
         await self.send_webhook(session, order, WebhookEventType.order_created)
 
         if order.paid:
@@ -2720,6 +2732,9 @@ class OrderService:
 
     async def _on_order_paid(self, session: AsyncSession, order: Order) -> None:
         assert order.paid
+
+        if order.billing_reason in RENEWAL_BILLING_REASONS:
+            enqueue_job("order.confirmation_email", order.id)
 
         await receipt_service.allocate(session, order)
 

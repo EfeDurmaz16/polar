@@ -2963,6 +2963,115 @@ class TestHandlePayment:
 
 
 @pytest.mark.asyncio
+class TestRenewalConfirmationEmail:
+    async def test_not_sent_on_unpaid_renewal_order_creation(
+        self,
+        enqueue_job_mock: MagicMock,
+        session: AsyncSession,
+        save_fixture: SaveFixture,
+        product: Product,
+        customer: Customer,
+    ) -> None:
+        subscription = await create_active_subscription(
+            save_fixture, product=product, customer=customer
+        )
+        order = await create_order(
+            save_fixture,
+            product=product,
+            customer=customer,
+            subscription=subscription,
+            status=OrderStatus.pending,
+            billing_reason=OrderBillingReasonInternal.subscription_cycle,
+        )
+
+        await order_service._on_order_created(session, order)
+
+        assert (
+            call("order.confirmation_email", order.id)
+            not in enqueue_job_mock.call_args_list
+        )
+
+    async def test_sent_when_renewal_order_becomes_paid(
+        self,
+        enqueue_job_mock: MagicMock,
+        session: AsyncSession,
+        save_fixture: SaveFixture,
+        product: Product,
+        customer: Customer,
+    ) -> None:
+        subscription = await create_active_subscription(
+            save_fixture, product=product, customer=customer
+        )
+        order = await create_order(
+            save_fixture,
+            product=product,
+            customer=customer,
+            subscription=subscription,
+            status=OrderStatus.pending,
+            billing_reason=OrderBillingReasonInternal.subscription_cycle,
+        )
+
+        updated_order = await order_service.handle_payment(session, order, None)
+
+        assert updated_order.status == OrderStatus.paid
+        enqueue_job_mock.assert_any_call("order.confirmation_email", order.id)
+
+    async def test_sent_once_for_renewal_order_paid_at_creation(
+        self,
+        enqueue_job_mock: MagicMock,
+        session: AsyncSession,
+        save_fixture: SaveFixture,
+        product: Product,
+        customer: Customer,
+    ) -> None:
+        subscription = await create_active_subscription(
+            save_fixture, product=product, customer=customer
+        )
+        order = await create_order(
+            save_fixture,
+            product=product,
+            customer=customer,
+            subscription=subscription,
+            status=OrderStatus.paid,
+            billing_reason=OrderBillingReasonInternal.subscription_cycle,
+        )
+
+        await order_service._on_order_created(session, order)
+
+        confirmation_calls = [
+            c
+            for c in enqueue_job_mock.call_args_list
+            if c == call("order.confirmation_email", order.id)
+        ]
+        assert len(confirmation_calls) == 1
+
+    async def test_purchase_order_still_sent_on_creation(
+        self,
+        enqueue_job_mock: MagicMock,
+        session: AsyncSession,
+        save_fixture: SaveFixture,
+        product: Product,
+        customer: Customer,
+    ) -> None:
+        order = await create_order(
+            save_fixture,
+            product=product,
+            customer=customer,
+            status=OrderStatus.paid,
+            billing_reason=OrderBillingReasonInternal.purchase,
+        )
+
+        await order_service._on_order_created(session, order)
+
+        confirmation_calls = [
+            c
+            for c in enqueue_job_mock.call_args_list
+            if c == call("order.confirmation_email", order.id)
+        ]
+        assert len(confirmation_calls) == 1
+
+
+@pytest.mark.asyncio
 class TestHandlePaymentFailure:
     """Test order service handle payment failure functionality"""
 
